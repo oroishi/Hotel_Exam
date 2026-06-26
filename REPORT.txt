@@ -1,0 +1,945 @@
+ОТЧЁТ ПО ПРОЕКТУ «УПРАВЛЕНИЕ НОМЕРНЫМ ФОНДОМ ГОСТИНИЦЫ»
+
+Вариант: №2. Гостиница
+Решение: Hotel_Exam.sln
+Состав: десктопное приложение Hotel_Exam (WinForms, .NET 9, SQLite)
+         + библиотека классов и Unit-тесты Hotel.UnitTests (NUnit)
+
+
+================================================================
+1. РАЗРАБОТКА ДЕСКТОПНОГО ПРИЛОЖЕНИЯ
+================================================================
+
+1.1 ER-диаграмма базы данных
+
+База данных hotel.db (SQLite) содержит две связанные таблицы.
+
+[ВСТАВИТЬ СКРИНШОТ: ER-диаграмма базы данных hotel.db
+ (Rooms 1 — N Bookings; связь по RoomId)]
+
+Логическая структура связей:
+
+Rooms                            Bookings
+-------------------------        --------------------------------
+RoomId    INTEGER PK      1 ---- BookingId    INTEGER PK
+Number    TEXT UNIQUE            RoomId       INTEGER FK -> Rooms
+Category  TEXT                   CheckInDate  TEXT
+Price     REAL                   CheckOutDate TEXT
+                          N      GuestName    TEXT
+
+
+1.2 Листинги основных фрагментов кода
+
+----- Инициализация базы данных (Data/DatabaseManager.cs) -----
+
+private void InitializeDatabase()
+{
+    using (var conn = new SqliteConnection(_connectionString))
+    {
+        conn.Open();
+
+        string createRoomsTable = @"
+            CREATE TABLE IF NOT EXISTS Rooms (
+                RoomId INTEGER PRIMARY KEY AUTOINCREMENT,
+                Number TEXT NOT NULL UNIQUE,
+                Category TEXT NOT NULL,
+                Price REAL NOT NULL
+            )";
+
+        string createBookingsTable = @"
+            CREATE TABLE IF NOT EXISTS Bookings (
+                BookingId INTEGER PRIMARY KEY AUTOINCREMENT,
+                RoomId INTEGER NOT NULL,
+                CheckInDate TEXT NOT NULL,
+                CheckOutDate TEXT NOT NULL,
+                GuestName TEXT NOT NULL,
+                FOREIGN KEY (RoomId) REFERENCES Rooms(RoomId)
+            )";
+
+        using (var cmd = new SqliteCommand(createRoomsTable, conn))
+            cmd.ExecuteNonQuery();
+        using (var cmd = new SqliteCommand(createBookingsTable, conn))
+            cmd.ExecuteNonQuery();
+
+        InsertSampleData(conn);
+    }
+}
+
+
+----- Поиск номеров -----
+
+public List<Room> SearchRooms(string searchTerm)
+{
+    var rooms = new List<Room>();
+    using (var conn = new SqliteConnection(_connectionString))
+    {
+        conn.Open();
+        string query = @"SELECT RoomId, Number, Category, Price FROM Rooms
+                       WHERE Number LIKE @Search OR Category LIKE @Search";
+        using (var cmd = new SqliteCommand(query, conn))
+        {
+            cmd.Parameters.AddWithValue("@Search", $"%{searchTerm}%");
+            using (var reader = cmd.ExecuteReader())
+                while (reader.Read())
+                    rooms.Add(new Room { /* ... */ });
+        }
+    }
+    return rooms;
+}
+
+
+----- Фильтрация по категории -----
+
+public List<Room> FilterRoomsByCategory(string category)
+{
+    string query = "SELECT RoomId, Number, Category, Price FROM Rooms WHERE Category = @Category";
+    // ... параметризованный запрос ...
+}
+
+
+----- Получение свободных номеров на период -----
+
+public List<Room> GetAvailableRooms(DateTime checkIn, DateTime checkOut)
+{
+    string query = @"
+        SELECT RoomId, Number, Category, Price FROM Rooms
+        WHERE RoomId NOT IN (
+            SELECT RoomId FROM Bookings
+            WHERE (CheckInDate < @CheckOut AND CheckOutDate > @CheckIn)
+        )";
+    // ... параметризованный запрос ...
+}
+
+
+----- Главная форма (Form1.cs) -----
+
+public partial class Form1 : Form
+{
+    private DatabaseManager _dbManager;
+    private IOccupancyAnalyzer _occupancyAnalyzer;
+
+    public Form1()
+    {
+        InitializeComponent();
+        _dbManager = new DatabaseManager();
+        _occupancyAnalyzer = new OccupancyAnalyzer();
+    }
+
+    private void UpdateOccupancy()
+    {
+        try
+        {
+            var bookings = _dbManager.GetAllBookings();
+            var allRooms = _dbManager.GetAllRooms();
+            double occupancy = _occupancyAnalyzer.OccupancyPercent(
+                bookings, allRooms.Count, dtpCheckIn.Value, dtpCheckOut.Value);
+            lblOccupancy.Text = $"Загрузка: {occupancy:F2}%";
+        }
+        catch (Exception)
+        {
+            lblOccupancy.Text = "Загрузка: ошибка";
+        }
+    }
+}
+
+
+----- Расчёт стоимости в форме бронирования (Forms/BookingForm.cs) -----
+
+private void btnCalculate_Click(object sender, EventArgs e)
+{
+    var selectedRoom = (Room)cmbRoom.SelectedItem;
+    decimal totalCost = _priceCalculator.CalculateStayCost(
+        dtpCheckIn.Value, dtpCheckOut.Value, selectedRoom.Price);
+
+    if (chkEarlyCheckIn.Checked)
+        totalCost += _priceCalculator.EarlyCheckInFee();
+
+    if (chkLateCheckOut.Checked)
+        totalCost += _priceCalculator.LateCheckOutFee();
+
+    lblTotalCost.Text = $"Итого: {totalCost:N2} ₽";
+}
+
+
+1.3 Скриншоты всех окон приложения
+
+[ВСТАВИТЬ СКРИНШОТ 1: Главное окно (Form1).
+ Видны таблица номеров (dgvRooms), таблица бронирований (dgvBookings),
+ поля поиска, фильтр категорий, метка загрузки гостиницы.]
+
+[ВСТАВИТЬ СКРИНШОТ 2: Форма добавления / редактирования номера (RoomForm).
+ Поля: Number, Category, Price; кнопки «Сохранить» / «Отмена».]
+
+[ВСТАВИТЬ СКРИНШОТ 3: Форма бронирования (BookingForm).
+ Выбор номера, даты заезда/выезда, чекбоксы «Ранний заезд» / «Поздний выезд»,
+ кнопка «Рассчитать» и метка с итоговой стоимостью.]
+
+[ВСТАВИТЬ СКРИНШОТ 4: Сценарий «Поиск по гостю» — введено имя в поле поиска,
+ dgvBookings показывает отфильтрованный список бронирований.]
+
+[ВСТАВИТЬ СКРИНШОТ 5: Сценарий «Удаление номера» — диалог подтверждения
+ удаления записи + результат после удаления.]
+
+[ВСТАВИТЬ СКРИНШОТ 6: Обработка ошибки — окно MessageBox при попытке
+ ввести некорректные данные (например, выезд раньше заезда).]
+
+
+================================================================
+2. РАЗРАБОТКА БИБЛИОТЕКИ
+================================================================
+
+2.1 Описание структуры проекта
+
+Библиотека и Unit-тесты объединены в один проект Hotel.UnitTests
+(.NET 9, NUnit 4):
+
+Hotel.UnitTests/
+    Hotel.UnitTests.csproj
+    Library/                              -- бизнес-логика
+        Models.cs                         (Room, Booking)
+        IPriceCalculator.cs               (интерфейс)
+        PriceCalculator.cs                (методы 1, 2, 3)
+        IOccupancyAnalyzer.cs             (интерфейс)
+        OccupancyAnalyzer.cs              (метод 4)
+        IRecommendationService.cs         (интерфейс)
+        RecommendationService.cs          (метод 5)
+        InvalidDateRangeException.cs      (пользовательское исключение)
+    Tests/
+        HotelLogicTests.cs                (17 NUnit-тестов)
+
+Соответствие обязательным требованиям к библиотеке:
+
+- Не менее 5 классов: 6 классов — Room, Booking, PriceCalculator,
+  OccupancyAnalyzer, RecommendationService, InvalidDateRangeException.
+- Коллекции: List<Room>, List<Booking>, LINQ-операции
+  (Where, Count, OrderByDescending).
+- Интерфейсы: IPriceCalculator, IOccupancyAnalyzer, IRecommendationService.
+- Исключения: пользовательское InvalidDateRangeException (наследует
+  Exception); ArgumentException для нарушения контракта.
+- Документированный API: XML-комментарии <summary> и <exception>
+  на всех публичных членах.
+
+
+2.2 Описание алгоритмов
+
+Метод 1. CalculateStayCost(checkIn, checkOut, roomPrice) — класс PriceCalculator.
+  Валидирует цену (>= 0) и диапазон дат (checkOut > checkIn).
+  Вычисляет число суток (checkOut - checkIn).Days и возвращает
+  произведение nights * roomPrice.
+
+Метод 2. EarlyCheckInFee() — класс PriceCalculator.
+  Возвращает фиксированную доплату за ранний заезд — 500.
+
+Метод 3. LateCheckOutFee() — класс PriceCalculator.
+  Возвращает фиксированную доплату за поздний выезд — 700.
+
+Метод 4. OccupancyPercent(bookings, totalRooms, startDate, endDate)
+  — класс OccupancyAnalyzer.
+  Подсчитывает бронирования, пересекающиеся с периодом
+  [startDate; endDate) по условию
+  CheckInDate < endDate && CheckOutDate > startDate.
+  Делит на общее число номеров и умножает на 100.
+
+Метод 5. RecommendRoomCategory(budget, availableRooms)
+  — класс RecommendationService.
+  Отбирает номера с Price <= budget, сортирует по убыванию цены,
+  возвращает категорию первого. Если подходящих нет — возвращает
+  текстовую заглушку.
+
+
+2.3 Листинги основных методов
+
+----- Метод 1 — CalculateStayCost (Library/PriceCalculator.cs) -----
+
+/// <summary>Метод 1. Стоимость проживания: число суток × цена за ночь.</summary>
+/// <exception cref="ArgumentException">Если цена номера отрицательна.</exception>
+/// <exception cref="InvalidDateRangeException">Если checkOut <= checkIn.</exception>
+public decimal CalculateStayCost(DateTime checkIn, DateTime checkOut, decimal roomPrice)
+{
+    if (roomPrice < 0)
+        throw new ArgumentException("Цена номера не может быть отрицательной.", nameof(roomPrice));
+    if (checkOut <= checkIn)
+        throw new InvalidDateRangeException("Дата выезда должна быть позже даты заезда.");
+
+    int nights = (checkOut - checkIn).Days;
+    return nights * roomPrice;
+}
+
+
+----- Методы 2 и 3 — EarlyCheckInFee / LateCheckOutFee -----
+
+/// <summary>Метод 2. Доплата за ранний заезд — 500.</summary>
+public decimal EarlyCheckInFee() => 500m;
+
+/// <summary>Метод 3. Доплата за поздний выезд — 700.</summary>
+public decimal LateCheckOutFee() => 700m;
+
+
+----- Метод 4 — OccupancyPercent (Library/OccupancyAnalyzer.cs) -----
+
+/// <summary>Метод 4. Процент загруженности отеля за период [startDate; endDate).</summary>
+public double OccupancyPercent(List<Booking> bookings, int totalRooms,
+                               DateTime startDate, DateTime endDate)
+{
+    if (totalRooms <= 0)
+        throw new ArgumentException("Число номеров должно быть больше нуля.", nameof(totalRooms));
+    if (endDate <= startDate)
+        throw new InvalidDateRangeException("Дата окончания должна быть позже даты начала.");
+
+    int active = bookings.Count(b =>
+        b.CheckInDate < endDate && b.CheckOutDate > startDate);
+
+    return (double)active / totalRooms * 100;
+}
+
+
+----- Метод 5 — RecommendRoomCategory (Library/RecommendationService.cs) -----
+
+/// <summary>Метод 5. Категория самого дорогого номера, укладывающегося в бюджет.</summary>
+public string RecommendRoomCategory(decimal budget, List<Room> availableRooms)
+{
+    if (budget <= 0)
+        throw new ArgumentException("Бюджет должен быть больше нуля.", nameof(budget));
+    if (availableRooms == null || availableRooms.Count == 0)
+        throw new ArgumentException("Нет доступных номеров.", nameof(availableRooms));
+
+    var suitable = availableRooms
+        .Where(r => r.Price <= budget)
+        .OrderByDescending(r => r.Price)
+        .ToList();
+
+    return suitable.Count == 0
+        ? "Нет подходящей категории для данного бюджета"
+        : suitable[0].Category;
+}
+
+
+----- Исключение и интерфейс (фрагменты) -----
+
+public class InvalidDateRangeException : Exception
+{
+    public InvalidDateRangeException() : base("Некорректный диапазон дат.") { }
+    public InvalidDateRangeException(string message) : base(message) { }
+}
+
+public interface IPriceCalculator
+{
+    decimal CalculateStayCost(DateTime checkIn, DateTime checkOut, decimal roomPrice);
+    decimal EarlyCheckInFee();
+    decimal LateCheckOutFee();
+}
+
+
+================================================================
+3. ТЕСТИРОВАНИЕ
+================================================================
+
+Тесты реализованы на NUnit 4 в одном проекте с библиотекой
+(Hotel.UnitTests). Каждый из 5 методов покрыт минимум 2 тестами
+(позитивный + негативный). Всего — 17 тестов.
+
+
+3.1 Перечень тестов, ожидаемые и фактические результаты
+
+ 1. Метод CalculateStayCost — OneNight_ReturnsRoomPrice
+    Тест 1. Проживание 1 сутки.
+    Ожидание: стоимость = цена номера (3000).
+    Факт: Passed.
+
+ 2. Метод CalculateStayCost — FiveNights_ReturnsFiveTimesPrice
+    Тест 2. Проживание 5 суток.
+    Ожидание: 5 * 3000 = 15000.
+    Факт: Passed.
+
+ 3. Метод CalculateStayCost — CheckOutBeforeCheckIn_ThrowsInvalidDateRange
+    Тест 5. Некорректный диапазон дат.
+    Ожидание: InvalidDateRangeException.
+    Факт: Passed.
+
+ 4. Метод CalculateStayCost — CheckOutEqualsCheckIn_ThrowsInvalidDateRange
+    Граничное значение (0 суток).
+    Ожидание: InvalidDateRangeException.
+    Факт: Passed.
+
+ 5. Метод CalculateStayCost — NegativePrice_ThrowsArgumentException
+    Ошибочные данные (отрицательная цена).
+    Ожидание: ArgumentException.
+    Факт: Passed.
+
+ 6. Метод EarlyCheckInFee — EarlyCheckInFee_Returns500
+    Корректные данные.
+    Ожидание: 500.
+    Факт: Passed.
+
+ 7. Метод EarlyCheckInFee — StayCostPlusEarlyCheckIn_OneNight_Returns3500
+    Тест 3. Ранний заезд (составной).
+    Ожидание: 3000 + 500 = 3500.
+    Факт: Passed.
+
+ 8. Метод LateCheckOutFee — LateCheckOutFee_Returns700
+    Корректные данные.
+    Ожидание: 700.
+    Факт: Passed.
+
+ 9. Метод LateCheckOutFee — StayCostPlusLateCheckOut_OneNight_Returns3700
+    Тест 4. Поздний выезд (составной).
+    Ожидание: 3000 + 700 = 3700.
+    Факт: Passed.
+
+10. Метод OccupancyPercent — OneOfTwoRooms_Returns50
+    Корректные данные.
+    Ожидание: 50.0.
+    Факт: Passed.
+
+11. Метод OccupancyPercent — BookingOutsidePeriod_ReturnsZero
+    Граничный случай (бронь вне периода).
+    Ожидание: 0.0.
+    Факт: Passed.
+
+12. Метод OccupancyPercent — ZeroTotalRooms_ThrowsArgumentException
+    Ошибочные данные.
+    Ожидание: ArgumentException.
+    Факт: Passed.
+
+13. Метод OccupancyPercent — InvalidDateRange_ThrowsInvalidDateRange
+    Исключительная ситуация.
+    Ожидание: InvalidDateRangeException.
+    Факт: Passed.
+
+14. Метод RecommendRoomCategory — BudgetCoversLux_ReturnsLux
+    Корректные данные.
+    Ожидание: «Люкс».
+    Факт: Passed.
+
+15. Метод RecommendRoomCategory — BudgetCoversOnlyStandard_ReturnsStandard
+    Граничный случай (бюджет на стандарт).
+    Ожидание: «Стандарт».
+    Факт: Passed.
+
+16. Метод RecommendRoomCategory — ZeroBudget_ThrowsArgumentException
+    Ошибочные данные.
+    Ожидание: ArgumentException.
+    Факт: Passed.
+
+17. Метод RecommendRoomCategory — EmptyRoomList_ThrowsArgumentException
+    Исключительная ситуация.
+    Ожидание: ArgumentException.
+    Факт: Passed.
+
+
+Сводный итог запуска (dotnet test):
+
+  Пройден! : не пройдено 0, пройдено 17, пропущено 0, всего 17,
+  длительность 42 ms.
+
+
+3.2 Пример теста (позитивный и негативный)
+
+// Тест 2. Проживание 5 суток.
+[Test]
+public void CalculateStayCost_FiveNights_ReturnsFiveTimesPrice()
+{
+    var cost = _calc.CalculateStayCost(
+        new DateTime(2026, 6, 1), new DateTime(2026, 6, 6), 3000m);
+    Assert.That(cost, Is.EqualTo(15000m));
+}
+
+// Тест 5. Некорректный диапазон дат вызывает исключение.
+[Test]
+public void CalculateStayCost_CheckOutBeforeCheckIn_ThrowsInvalidDateRange()
+{
+    Assert.Throws<InvalidDateRangeException>(
+        () => _calc.CalculateStayCost(
+            new DateTime(2026, 6, 6), new DateTime(2026, 6, 1), 3000m));
+}
+
+
+3.3 Скриншоты выполнения тестов
+
+[ВСТАВИТЬ СКРИНШОТ 7: Test Explorer в Visual Studio после Run All Tests —
+ 17 зелёных галочек, группировка по классам PriceCalculatorTests,
+ OccupancyAnalyzerTests, RecommendationServiceTests.]
+
+[ВСТАВИТЬ СКРИНШОТ 8: Окно терминала с выводом dotnet test
+ (строка «Пройден! 0 не пройдено, 17 пройдено, ...»).]
+
+[ВСТАВИТЬ СКРИНШОТ 9: Подробности одного теста (любой из 17) в Test Explorer —
+ имя теста, длительность, ожидаемое / фактическое значение.]
+
+
+================================================================
+4. РАЗРАБОТКА МОБИЛЬНОГО ПРИЛОЖЕНИЯ
+================================================================
+
+Мобильный клиент реализован отдельным проектом Android Studio
+по пути: C:\Users\nikit\AndroidStudioProjects\Hotel_Exam
+
+Технологический стек:
+  - Язык:      Kotlin
+  - UI:        Jetpack Compose + Material 3
+  - Навигация: androidx.navigation.compose (NavHost + NavigationBar)
+  - Состояние: AndroidViewModel + StateFlow
+  - Хранение:  локальные JSON-файлы в filesDir приложения
+  - minSdk 33 / targetSdk 36, applicationId com.example.hotel_exam
+
+Структура исходников:
+
+  app/src/main/java/com/example/hotel_exam/
+      MainActivity.kt                       — точка входа, ставит тему
+                                              и AppNavigation
+      data/
+          Trip.kt                           — модели Trip и Expense,
+                                              сериализация JSON
+          TripRepository.kt                 — чтение/запись trips.json
+                                              и settings.json
+      ui/
+          viewmodel/TripsViewModel.kt       — состояние, поиск, фильтр,
+                                              CRUD над списком поездок
+          navigation/AppNavigation.kt       — NavHost, нижнее меню,
+                                              маршруты 4 экранов
+          screens/
+              TripsListScreen.kt            — список поездок с поиском,
+                                              фильтром по датам и кнопкой
+                                              добавления
+              TripDetailScreen.kt           — карточка поездки: поля,
+                                              даты (DatePicker), список
+                                              расходов
+              StatisticsScreen.kt           — сводная статистика по всем
+                                              поездкам
+              SettingsScreen.kt             — тёмная тема, выбор валюты
+          theme/Color.kt, Theme.kt, Type.kt — оформление Material 3
+
+
+4.1 Описание экранов
+
+Приложение строится по схеме «один Activity + Jetpack Compose
+с навигацией». Внизу — NavigationBar с тремя пунктами; экран
+деталей открывается как самостоятельный маршрут поверх стека.
+
+Экран 1. «Поездки» (TripsListScreen).
+  - Список карточек поездок (LazyColumn), у каждой — название,
+    отель, даты, итоговая сумма расходов.
+  - Поле поиска по названию / отелю / адресу.
+  - Диалог фильтрации по диапазону дат.
+  - FloatingActionButton «+» — переход на пустую форму TripDetailScreen.
+  - Тап по карточке — переход в TripDetailScreen существующей поездки.
+
+Экран 2. «Детали поездки» (TripDetailScreen).
+  - Форма с полями: название, отель, адрес, заметки.
+  - Два DatePicker-диалога для даты заезда и выезда.
+  - Список расходов: каждый расход = описание + сумма;
+    можно добавить, удалить, увидеть итоговую сумму.
+  - Кнопка «Сохранить» вызывает viewModel.addOrUpdate(trip),
+    кнопка «Удалить» — viewModel.delete(id) с подтверждением.
+
+Экран 3. «Статистика» (StatisticsScreen).
+  - Считает: общее число поездок, число ночей, число уникальных
+    отелей, суммарные расходы, средние расходы на поездку.
+  - Отображает плитками-карточками Material 3.
+
+Экран 4. «Настройки» (SettingsScreen).
+  - Switch для тёмной темы (применяется немедленно через StateFlow).
+  - FilterChip-выбор валюты для отображения сумм (₽, $, €).
+  - Информационный блок «О приложении».
+
+
+4.2 Формат хранения данных
+
+Данные хранятся в двух JSON-файлах в внутренней памяти приложения
+(context.filesDir), доступной только самому приложению:
+
+  filesDir/trips.json     — массив всех поездок
+  filesDir/settings.json  — пользовательские настройки
+
+Схема trips.json (массив объектов):
+
+  [
+    {
+      "id":           "UUID-строка",
+      "title":        "Название поездки",
+      "hotelName":    "Название отеля",
+      "hotelAddress": "Адрес",
+      "startDate":    "yyyy-MM-dd",
+      "endDate":      "yyyy-MM-dd",
+      "notes":        "Свободные заметки",
+      "expenses": [
+        { "description": "Завтрак", "amount": 350.0 },
+        { "description": "Такси",   "amount": 800.0 }
+      ]
+    },
+    ...
+  ]
+
+Схема settings.json:
+
+  {
+    "darkTheme": false,
+    "currency":  "₽"
+  }
+
+Сериализация / десериализация выполняется org.json без сторонних
+библиотек (см. Trip.toJson() / Trip.fromJson() и TripRepository).
+Такой формат выбран как самодостаточный (не требует Room/SQLite
+и миграций) и удобный для отладки — файл читается глазами.
+
+
+4.3 Листинги ключевых методов
+
+----- Модель Trip и сериализация (data/Trip.kt) -----
+
+data class Trip(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String = "",
+    val hotelName: String = "",
+    val hotelAddress: String = "",
+    val startDate: String = "",
+    val endDate: String = "",
+    val notes: String = "",
+    val expenses: List<Expense> = emptyList()
+) {
+    val totalExpenses: Double get() = expenses.sumOf { it.amount }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id);  put("title", title)
+        put("hotelName", hotelName);  put("hotelAddress", hotelAddress)
+        put("startDate", startDate);  put("endDate", endDate)
+        put("notes", notes)
+        val arr = JSONArray()
+        expenses.forEach { arr.put(it.toJson()) }
+        put("expenses", arr)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): Trip { /* парсинг полей и expenses */ }
+    }
+}
+
+
+----- Чтение и запись JSON-файла (data/TripRepository.kt) -----
+
+class TripRepository(context: Context) {
+    private val file: File = File(context.filesDir, "trips.json")
+
+    fun loadAll(): List<Trip> {
+        if (!file.exists()) return emptyList()
+        return try {
+            val arr = JSONArray(file.readText(Charsets.UTF_8))
+            (0 until arr.length()).map { Trip.fromJson(arr.getJSONObject(it)) }
+        } catch (e: Exception) { emptyList() }
+    }
+
+    fun saveAll(trips: List<Trip>) {
+        val arr = JSONArray()
+        trips.forEach { arr.put(it.toJson()) }
+        file.writeText(arr.toString(2), Charsets.UTF_8)
+    }
+}
+
+
+----- ViewModel с поиском и фильтрацией (ui/viewmodel/TripsViewModel.kt) -----
+
+class TripsViewModel(application: Application) : AndroidViewModel(application) {
+    private val repository = TripRepository(application)
+    private val _trips = MutableStateFlow<List<Trip>>(emptyList())
+    val trips: StateFlow<List<Trip>> = _trips.asStateFlow()
+
+    init { _trips.value = repository.loadAll() }
+
+    fun addOrUpdate(trip: Trip) {
+        val current = _trips.value.toMutableList()
+        val idx = current.indexOfFirst { it.id == trip.id }
+        if (idx >= 0) current[idx] = trip else current.add(trip)
+        _trips.value = current
+        repository.saveAll(current)
+    }
+
+    fun delete(id: String) {
+        val current = _trips.value.filterNot { it.id == id }
+        _trips.value = current
+        repository.saveAll(current)
+    }
+
+    fun filteredTrips(): List<Trip> {
+        val query = _searchQuery.value.trim().lowercase()
+        val from  = _filterFromDate.value
+        val to    = _filterToDate.value
+        return _trips.value.filter { trip ->
+            val matchesQuery = query.isEmpty() ||
+                trip.title.lowercase().contains(query) ||
+                trip.hotelName.lowercase().contains(query) ||
+                trip.hotelAddress.lowercase().contains(query)
+            val matchesFrom = from.isEmpty() || trip.endDate.isEmpty() || trip.endDate >= from
+            val matchesTo   = to.isEmpty()   || trip.startDate.isEmpty() || trip.startDate <= to
+            matchesQuery && matchesFrom && matchesTo
+        }
+    }
+}
+
+
+----- Навигация и нижнее меню (ui/navigation/AppNavigation.kt) -----
+
+sealed class Screen(val route: String) {
+    data object TripsList  : Screen("trips_list")
+    data object Statistics : Screen("statistics")
+    data object Settings   : Screen("settings")
+    data object TripDetail : Screen("trip_detail?tripId={tripId}") {
+        fun create(tripId: String? = null) =
+            if (tripId == null) "trip_detail?tripId=" else "trip_detail?tripId=$tripId"
+    }
+}
+
+@Composable
+fun AppNavigation(viewModel: TripsViewModel) {
+    val navController = rememberNavController()
+    Scaffold(
+        bottomBar = { /* NavigationBar с пунктами Поездки/Статистика/Настройки */ }
+    ) { padding ->
+        NavHost(
+            navController = navController,
+            startDestination = Screen.TripsList.route,
+            modifier = Modifier.fillMaxSize().padding(padding)
+        ) {
+            composable(Screen.TripsList.route)  { TripsListScreen(...) }
+            composable(Screen.Statistics.route) { StatisticsScreen(viewModel) }
+            composable(Screen.Settings.route)   { SettingsScreen(viewModel) }
+            composable(Screen.TripDetail.route) { entry ->
+                val tripId = entry.arguments?.getString("tripId")?.takeIf { it.isNotEmpty() }
+                TripDetailScreen(viewModel, tripId, onBack = { navController.popBackStack() })
+            }
+        }
+    }
+}
+
+
+----- Точка входа (MainActivity.kt) -----
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val viewModel: TripsViewModel = viewModel()
+            val settings by viewModel.settings.collectAsState()
+            Hotel_ExamTheme(darkTheme = settings.darkTheme, dynamicColor = false) {
+                AppNavigation(viewModel = viewModel)
+            }
+        }
+    }
+}
+
+
+4.4 Скриншоты экранов
+
+[ВСТАВИТЬ СКРИНШОТ 10: Главный экран «Поездки» (TripsListScreen).
+ Список карточек поездок, поле поиска вверху, кнопка фильтра,
+ нижнее NavigationBar, FAB «+».]
+
+[ВСТАВИТЬ СКРИНШОТ 11: Экран «Детали поездки» (TripDetailScreen).
+ Поля названия, отеля, адреса, два DatePicker, секция расходов
+ с возможностью добавления/удаления.]
+
+[ВСТАВИТЬ СКРИНШОТ 12: Экран «Статистика» (StatisticsScreen).
+ Карточки с общим числом поездок, ночей, отелей, суммарными
+ и средними расходами.]
+
+[ВСТАВИТЬ СКРИНШОТ 13: Экран «Настройки» (SettingsScreen).
+ Переключатель тёмной темы, выбор валюты, информационный блок.]
+
+[ВСТАВИТЬ СКРИНШОТ 14: Диалог фильтра по диапазону дат на экране
+ «Поездки».]
+
+
+================================================================
+5. ЗАКЛЮЧЕНИЕ
+================================================================
+
+5.1 Результаты выполнения задания
+
+В рамках работы реализованы:
+
+1. Десктопное приложение Hotel_Exam (WinForms, .NET 9) с подключением
+   к локальной БД SQLite (hotel.db), двумя связанными таблицами
+   (Rooms, Bookings), отображением данных в DataGridView, поиском,
+   фильтрацией по категории, добавлением/редактированием/удалением
+   записей, формой бронирования с расчётом стоимости проживания
+   и обработкой ошибок через MessageBox и пользовательские исключения.
+
+2. Библиотека классов Hotel.Library (внутри проекта Hotel.UnitTests)
+   — 6 классов, 3 интерфейса, пользовательское исключение
+   InvalidDateRangeException, 5 публичных методов согласно варианту 2,
+   документированный XML-комментариями API.
+
+3. Модульные тесты на NUnit 4 — 17 тестов, каждый из 5 методов покрыт
+   минимум двумя сценариями (позитивный + негативный). Все 17 тестов
+   проходят.
+
+4. Мобильное приложение на Kotlin + Jetpack Compose
+   (AndroidStudioProjects/Hotel_Exam) — 4 экрана (список поездок,
+   карточка поездки, статистика, настройки), нижняя навигация,
+   локальное хранение данных в JSON-файлах в filesDir, поиск
+   и фильтрация по диапазону дат, тёмная тема и выбор валюты.
+
+
+5.2 Выводы
+
+- Разделение бизнес-логики (Hotel.Library) и слоя представления (Forms)
+  позволило переиспользовать валидацию и расчёты без дублирования кода
+  между формой бронирования и калькулятором.
+
+- Использование интерфейсов (IOccupancyAnalyzer) в главной форме
+  упрощает замену реализации (например, на mock в тестах) без правки UI.
+
+- Объединение библиотеки и Unit-тестов в один проект упростило
+  структуру решения и сократило количество ссылок между сборками.
+
+- Параметризованные SQL-запросы во всех операциях DatabaseManager
+  исключают возможность SQL-инъекций.
+
+- Все обнаруженные в ходе разработки сценарии нарушения контракта
+  (отрицательная цена, нулевая длительность, перевёрнутый диапазон дат)
+  корректно выбрасывают исключения и не приводят к падению UI.
+
+- Мобильное приложение реализует домен «поездки в гостиницы» — это
+  пользовательский слой над тем же доменом, что и десктоп: учёт
+  проживания, дат заезда/выезда и расходов. Архитектура MVVM
+  (Compose + StateFlow + Repository) обеспечивает реактивный UI
+  и чёткое разделение слоёв. Хранение в локальном JSON-файле
+  выбрано как самодостаточное и не требующее серверной части
+  или миграций схемы.
+
+
+================================================================
+ПРИЛОЖЕНИЯ
+================================================================
+
+Приложение A. Полный исходный код
+
+  Hotel_Exam/Program.cs                            — точка входа
+  Hotel_Exam/Form1.cs + Form1.Designer.cs          — главная форма
+  Hotel_Exam/Forms/RoomForm.cs                     — форма номера
+  Hotel_Exam/Forms/BookingForm.cs                  — форма бронирования
+                                                     и расчёта стоимости
+  Hotel_Exam/Data/DatabaseManager.cs               — слой доступа к SQLite
+  Hotel_Exam/Models/Room.cs, Booking.cs            — модели предметной
+                                                     области
+  Hotel_Exam/BusinessLogic/PriceCalculator.cs,
+            OccupancyAnalyzer.cs                   — бизнес-логика
+                                                     приложения
+  Hotel_Exam/Interfaces/IOccupancyAnalyzer.cs      — контракт анализатора
+  Hotel.UnitTests/Library/*.cs                     — библиотека классов
+                                                     (6 классов,
+                                                      3 интерфейса)
+  Hotel.UnitTests/Tests/HotelLogicTests.cs         — 17 NUnit-тестов
+
+  Мобильное приложение (Kotlin + Compose):
+
+  app/src/main/java/com/example/hotel_exam/
+      MainActivity.kt                              — точка входа
+      data/Trip.kt                                 — модели Trip, Expense
+      data/TripRepository.kt                       — JSON-хранилище
+      ui/viewmodel/TripsViewModel.kt               — состояние и CRUD
+      ui/navigation/AppNavigation.kt               — NavHost + бар
+      ui/screens/TripsListScreen.kt                — экран 1
+      ui/screens/TripDetailScreen.kt               — экран 2
+      ui/screens/StatisticsScreen.kt               — экран 3
+      ui/screens/SettingsScreen.kt                 — экран 4
+      ui/theme/Color.kt, Theme.kt, Type.kt         — оформление
+
+
+Приложение B. SQL-скрипты
+
+-- Создание таблиц
+CREATE TABLE IF NOT EXISTS Rooms (
+    RoomId   INTEGER PRIMARY KEY AUTOINCREMENT,
+    Number   TEXT    NOT NULL UNIQUE,
+    Category TEXT    NOT NULL,
+    Price    REAL    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS Bookings (
+    BookingId    INTEGER PRIMARY KEY AUTOINCREMENT,
+    RoomId       INTEGER NOT NULL,
+    CheckInDate  TEXT    NOT NULL,
+    CheckOutDate TEXT    NOT NULL,
+    GuestName    TEXT    NOT NULL,
+    FOREIGN KEY (RoomId) REFERENCES Rooms(RoomId)
+);
+
+-- Начальное наполнение Rooms
+INSERT INTO Rooms (Number, Category, Price) VALUES
+    ('101', 'Стандарт',      1000),
+    ('102', 'Стандарт',      1000),
+    ('103', 'Стандарт',      1200),
+    ('201', 'Комфорт',       2000),
+    ('202', 'Комфорт',       2200),
+    ('301', 'Люкс',          5000),
+    ('302', 'Люкс',          5500),
+    ('401', 'Президентский', 10000);
+
+-- Получение свободных номеров на период
+SELECT RoomId, Number, Category, Price FROM Rooms
+WHERE RoomId NOT IN (
+    SELECT RoomId FROM Bookings
+    WHERE (CheckInDate < @CheckOut AND CheckOutDate > @CheckIn)
+);
+
+-- Поиск номеров
+SELECT RoomId, Number, Category, Price FROM Rooms
+WHERE Number LIKE @Search OR Category LIKE @Search;
+
+-- Фильтр по категории
+SELECT RoomId, Number, Category, Price FROM Rooms
+WHERE Category = @Category;
+
+-- Поиск бронирований по гостю
+SELECT BookingId, RoomId, CheckInDate, CheckOutDate, GuestName
+FROM Bookings WHERE GuestName LIKE @GuestName;
+
+
+Приложение C. Тестовые данные
+
+Номера (для UI и интеграционных проверок):
+
+  RoomId  Number  Category        Price
+  ------  ------  --------------  -----
+     1     101    Стандарт         1000
+     2     102    Стандарт         1000
+     3     103    Стандарт         1200
+     4     201    Комфорт          2000
+     5     202    Комфорт          2200
+     6     301    Люкс             5000
+     7     302    Люкс             5500
+     8     401    Президентский   10000
+
+
+Сценарии Unit-тестов (фрагмент):
+
+ 1. CalculateStayCost(01.06, 02.06, 3000)
+    Ожидание: 3000.
+
+ 2. CalculateStayCost(01.06, 06.06, 3000)
+    Ожидание: 15000.
+
+ 3. CalculateStayCost(06.06, 01.06, 3000)
+    Ожидание: InvalidDateRangeException.
+
+ 4. EarlyCheckInFee()
+    Ожидание: 500.
+
+ 5. LateCheckOutFee()
+    Ожидание: 700.
+
+ 6. OccupancyPercent: 1 бронь (01–05.06), 2 номера, период 01–05.06
+    Ожидание: 50.0.
+
+ 7. OccupancyPercent: 1 бронь (01–05.06), 2 номера, период 01–05.07
+    Ожидание: 0.0.
+
+ 8. RecommendRoomCategory(budget=6000, [Стандарт 2000; Люкс 5000])
+    Ожидание: «Люкс».
+
+ 9. RecommendRoomCategory(budget=2500, [Стандарт 2000; Люкс 5000])
+    Ожидание: «Стандарт».
+
+10. RecommendRoomCategory(budget=0, [...])
+    Ожидание: ArgumentException.
